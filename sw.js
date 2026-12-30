@@ -1,8 +1,9 @@
-const CACHE_NAME = 'fitlog-v28';
+const CACHE_NAME = 'fitlog-v29';
 const STATIC_ASSETS = [
   '/fitlog/',
   '/fitlog/index.html',
   '/fitlog/manifest.json',
+  'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js',
   'https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&family=Fraunces:ital,opsz,wght@0,9..144,300;0,9..144,600;0,9..144,700;1,9..144,400&display=swap'
 ];
 
@@ -57,7 +58,7 @@ self.addEventListener('fetch', event => {
       if (cached) return cached;
       return fetch(event.request).then(response => {
         // Cachear respuestas válidas
-        if (response && response.status === 200 && response.type === 'basic') {
+        if (response && response.status === 200 && (response.type === 'basic' || url.hostname === 'cdnjs.cloudflare.com')) {
           const clone = response.clone();
           caches.open(CACHE_NAME).then(cache => cache.put(event.request, clone));
         }

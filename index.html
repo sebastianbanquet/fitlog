@@ -574,19 +574,50 @@ textarea{resize:vertical;min-height:72px}
   <!-- ── GEMELO DIGITAL ── -->
   <div id="ptab-gemelo" style="display:none">
     <div class="card">
-      <div class="card-title">🧍 Gemelo digital — evolución física</div>
-      <div style="display:flex;gap:8px;margin-bottom:16px;justify-content:center" id="gemelo-mes-selector"></div>
-      <div style="display:flex;gap:12px;justify-content:center;align-items:flex-end" id="gemelo-comparacion">
-        <div style="text-align:center;flex:1">
-          <div style="font-size:0.7rem;color:var(--muted);margin-bottom:6px;text-transform:uppercase;letter-spacing:0.08em">Inicio</div>
-          <svg id="gemelo-svg-inicio" viewBox="200 0 3600 10100" width="120" height="300" style="overflow:visible"></svg>
+      <div class="card-title">🧍 Gemelo digital 3D</div>
+      <div id="gem-vacio" style="display:none;color:var(--muted);font-size:0.85rem;text-align:center;padding:20px">Registra al menos un mes de medidas para ver tu gemelo digital</div>
+      <div id="gem-main">
+        <div id="gem-selectores" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px">
+          <div class="field" style="margin:0"><label>Antes</label><select id="gem-sel-a" onchange="renderGemelo()"></select></div>
+          <div class="field" style="margin:0"><label>Después</label><select id="gem-sel-b" onchange="renderGemelo()"></select></div>
         </div>
-        <div style="text-align:center;flex:1">
-          <div style="font-size:0.7rem;color:var(--acc);margin-bottom:6px;text-transform:uppercase;letter-spacing:0.08em">Actual</div>
-          <svg id="gemelo-svg-actual" viewBox="200 0 3600 10100" width="120" height="300" style="overflow:visible"></svg>
+        <div class="chips" id="gem-modos" style="margin:0 0 10px">
+          <div class="chip active" data-val="cuerpo" onclick="gemModo('cuerpo')">Cuerpo</div>
+          <div class="chip" data-val="esqueleto" onclick="gemModo('esqueleto')">Esqueleto</div>
+          <div class="chip" data-val="medidas" onclick="gemModo('medidas')">📏 Medidas</div>
+          <div class="chip" data-val="superponer" id="gem-chip-sup" onclick="gemModo('superponer')">Superponer</div>
         </div>
+        <div id="gem-stage" style="position:relative;height:440px;border-radius:14px;overflow:hidden;background:radial-gradient(ellipse at 50% 30%,#1b1e27 0%,#0b0c10 78%);border:1px solid var(--border)">
+          <canvas id="gem-canvas" style="position:absolute;inset:0;width:100%;height:100%;touch-action:pan-y;cursor:grab"></canvas>
+          <div id="gem-lbls" style="position:absolute;left:0;right:0;top:10px;display:flex;justify-content:space-around;pointer-events:none;font-size:0.68rem;letter-spacing:0.08em;text-transform:uppercase">
+            <span id="gem-lbl-a" style="color:var(--muted2)"></span><span id="gem-lbl-b" style="color:var(--acc)"></span>
+          </div>
+          <div id="gem-load" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted2);font-size:0.85rem;background:rgba(7,8,11,0.55)">Generando tu gemelo…</div>
+        </div>
+        <div style="display:flex;gap:6px;justify-content:center;margin-top:10px;flex-wrap:wrap">
+          <button class="btn btn-ghost btn-sm" onclick="Gemelo3DView.setRot(0)">Frente</button>
+          <button class="btn btn-ghost btn-sm" onclick="Gemelo3DView.setRot(0.5)">¾</button>
+          <button class="btn btn-ghost btn-sm" onclick="Gemelo3DView.setRot(1.5708)">Perfil</button>
+          <button class="btn btn-ghost btn-sm" onclick="Gemelo3DView.setRot(3.1416)">Espalda</button>
+          <button class="btn btn-ghost btn-sm" id="gem-btn-auto" onclick="Gemelo3DView.toggleAuto()">⟳ Girar</button>
+        </div>
+        <div id="gem-leyenda" style="font-size:0.74rem;color:var(--muted);text-align:center;margin-top:10px"></div>
+
+        <!-- Respaldo 2D si el dispositivo no soporta WebGL -->
+        <div id="gemelo-fallback" style="display:none">
+          <div style="display:flex;gap:12px;justify-content:center;align-items:flex-end" id="gemelo-comparacion">
+            <div style="text-align:center;flex:1">
+              <div style="font-size:0.7rem;color:var(--muted);margin-bottom:6px;text-transform:uppercase;letter-spacing:0.08em">Inicio</div>
+              <svg id="gemelo-svg-inicio" viewBox="200 0 3600 10100" width="120" height="300" style="overflow:visible"></svg>
+            </div>
+            <div style="text-align:center;flex:1">
+              <div style="font-size:0.7rem;color:var(--acc);margin-bottom:6px;text-transform:uppercase;letter-spacing:0.08em">Actual</div>
+              <svg id="gemelo-svg-actual" viewBox="200 0 3600 10100" width="120" height="300" style="overflow:visible"></svg>
+            </div>
+          </div>
+        </div>
+        <div id="gemelo-stats" style="margin-top:16px"></div>
       </div>
-      <div id="gemelo-stats" style="margin-top:16px"></div>
     </div>
 
     <!-- Galería fotos -->
@@ -721,6 +752,771 @@ textarea{resize:vertical;min-height:72px}
 
 <div id="toast">✓ Guardado</div>
 
+<script id="gemelo3d-core">
+/* ═══════════════════════════════════════════════════════════
+   GEMELO 3D — núcleo geométrico (sin dependencias)
+   Cuerpo humano procedural: campo de distancia (SDF) → malla
+   (surface nets) con normales suaves. Todas las dimensiones
+   salen de las medidas del usuario (cm).
+   ═══════════════════════════════════════════════════════════ */
+const Gemelo3DCore = (function () {
+'use strict';
+
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const DEG = Math.PI / 180;
+const BIG = 1.0;
+
+// ── mínimos/máximos suaves ──
+function smin(a, b, k) {
+  if (k <= 0) return a < b ? a : b;
+  const h = Math.max(k - Math.abs(a - b), 0) / k;
+  return Math.min(a, b) - h * h * k * 0.25;
+}
+function smax(a, b, k) {
+  if (k <= 0) return a > b ? a : b;
+  const h = Math.max(k - Math.abs(a - b), 0) / k;
+  return Math.max(a, b) + h * h * k * 0.25;
+}
+
+// ── interpolación monótona (PCHIP) ──
+function pchip(xs, ys) {
+  const n = xs.length, h = [], d = [], m = new Array(n);
+  for (let i = 0; i < n - 1; i++) { h[i] = xs[i + 1] - xs[i]; d[i] = (ys[i + 1] - ys[i]) / h[i]; }
+  m[0] = d[0]; m[n - 1] = d[n - 2];
+  for (let i = 1; i < n - 1; i++) {
+    if (d[i - 1] * d[i] <= 0) m[i] = 0;
+    else {
+      const w1 = 2 * h[i] + h[i - 1], w2 = h[i] + 2 * h[i - 1];
+      m[i] = (w1 + w2) / (w1 / d[i - 1] + w2 / d[i]);
+    }
+  }
+  return function (x) {
+    if (x <= xs[0]) return ys[0];
+    if (x >= xs[n - 1]) return ys[n - 1];
+    let i = 0; while (x > xs[i + 1]) i++;
+    const t = (x - xs[i]) / h[i], t2 = t * t, t3 = t2 * t;
+    return (2 * t3 - 3 * t2 + 1) * ys[i] + (t3 - 2 * t2 + t) * h[i] * m[i] +
+           (-2 * t3 + 3 * t2) * ys[i + 1] + (t3 - t2) * h[i] * m[i + 1];
+  };
+}
+// tabla de consulta rápida de un perfil 1D en [0,1]
+function lut01(ts, rs, N) {
+  N = N || 32;
+  const f = pchip(ts, rs), tab = new Float32Array(N + 1);
+  for (let i = 0; i <= N; i++) tab[i] = f(i / N);
+  return t => { const u = t * N, i = u | 0; if (i >= N) return tab[N]; return tab[i] + (tab[i + 1] - tab[i]) * (u - i); };
+}
+
+// ── perímetro de una superelipse (para pasar circunferencia → semiejes) ──
+function superPerim(r, n) {
+  const N = 160; let L = 0, px = 1, pz = 0;
+  for (let i = 1; i <= N; i++) {
+    const th = i / N * Math.PI * 2, c = Math.cos(th), s = Math.sin(th);
+    const x = Math.sign(c) * Math.pow(Math.abs(c), 2 / n);
+    const z = r * Math.sign(s) * Math.pow(Math.abs(s), 2 / n);
+    L += Math.hypot(x - px, z - pz); px = x; pz = z;
+  }
+  return L;
+}
+function axesFromC(C, ratio, n) { const a = C / superPerim(ratio, n); return [a, a * ratio]; }
+
+// ═══════════ PRIMITIVAS ═══════════
+function pEllipsoid(c, r, o) {
+  const rx = r[0], ry = r[1], rz = r[2], cx = c[0], cy = c[1], cz = c[2];
+  const f = (x, y, z) => {
+    const px = (x - cx) / rx, py = (y - cy) / ry, pz = (z - cz) / rz;
+    const k0 = Math.sqrt(px * px + py * py + pz * pz);
+    if (k0 < 1e-6) return -Math.min(rx, ry, rz);
+    const qx = px / rx, qy = py / ry, qz = pz / rz;
+    return k0 * (k0 - 1) / Math.sqrt(qx * qx + qy * qy + qz * qz);
+  };
+  return Object.assign({ f, box: [cx - rx, cy - ry, cz - rz, cx + rx, cy + ry, cz + rz], k: 0.02, op: 'add', grp: 'torso', mirror: false }, o);
+}
+function pLimb(A, B, radFn, rmax, o) {
+  const ax = A[0], ay = A[1], az = A[2], bx = B[0] - ax, by = B[1] - ay, bz = B[2] - az;
+  const L2 = bx * bx + by * by + bz * bz;
+  const f = (x, y, z) => {
+    const px = x - ax, py = y - ay, pz = z - az;
+    let t = (px * bx + py * by + pz * bz) / L2; t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const dx = px - bx * t, dy = py - by * t, dz = pz - bz * t;
+    return Math.sqrt(dx * dx + dy * dy + dz * dz) - radFn(t);
+  };
+  return Object.assign({
+    f, box: [Math.min(A[0], B[0]) - rmax, Math.min(A[1], B[1]) - rmax, Math.min(A[2], B[2]) - rmax,
+             Math.max(A[0], B[0]) + rmax, Math.max(A[1], B[1]) + rmax, Math.max(A[2], B[2]) + rmax],
+    k: 0.02, op: 'add', grp: 'torso', mirror: false, A, B, radFn
+  }, o);
+}
+
+// ═══════════ CONSTRUCCIÓN DEL CUERPO ═══════════
+const DEF = { peso: 80, cuello: 38, cintura: 85, cadera: 95, pecho: 100, hombros: 115, brazo: 35, muslo: 58, pantorrilla: 38, grasa: 18 };
+function normalizar(m, altura) {
+  const o = { altura: altura || 174 };
+  for (const k in DEF) o[k] = (m && +m[k] > 0) ? +m[k] : DEF[k];
+  return o;
+}
+
+function construirCuerpo(med, altura, corr) {
+  const M0 = normalizar(med, altura);
+  const C = k => M0[k] * ((corr && corr[k]) || 1);
+  const H = M0.altura / 100;                // altura total (m)
+  const hs = H / 1.74;                      // escala general
+  const Y = f => f * H;
+  const cm = v => v / 100;
+  const TWO_PI = Math.PI * 2;
+
+  // factores de composición corporal
+  const F = clamp((M0.grasa - 12) / 20, 0, 1);          // grasa
+  const Mu = clamp((26 - M0.grasa) / 16, 0.15, 1);      // definición muscular
+  const Ab = clamp(Mu * (1.25 - F * 1.7), 0, 1);        // visibilidad de abdominales
+  const kb = 1;                                         // suavizado de relieves (fijo: el volumen depende solo de las medidas)
+
+  // radios a partir de circunferencias
+  const rNeck = cm(C('cuello')) / TWO_PI;
+  const rArm  = cm(C('brazo')) / TWO_PI;
+  const rTh   = cm(C('muslo')) / TWO_PI;
+  const rCalf = cm(C('pantorrilla')) / TWO_PI;
+
+  // semiejes del torso (superelipses)
+  const NT = 2.4;
+  const [aHip, bHip] = axesFromC(cm(C('cadera')), 0.70, NT);
+  const [aWst, bWst] = axesFromC(cm(C('cintura')), 0.68 + 0.12 * F, NT);
+  const [aChs, bChs] = axesFromC(cm(C('pecho')), 0.72, NT);
+  const bideltoide = cm(C('hombros')) / 2.45;
+
+  // ── perfil del torso ──
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const ty = [0.486, 0.528, 0.570, 0.625, 0.675, 0.720, 0.760, 0.795, 0.822, 0.844].map(Y);
+  const topW = Math.max(rNeck * 1.9, 0.135 * (M0.hombros / 115));
+  const tw = [0.50 * aHip, aHip, lerp(aHip, aWst, 0.78), aWst, lerp(aWst, aChs, 0.5), aChs, aChs * 1.0, aChs * 0.97, topW, rNeck * 1.45];
+  const td = [0.50 * bHip, bHip, lerp(bHip, bWst, 0.78), bWst, lerp(bWst, bChs, 0.55), bChs, bChs * 0.93, bChs * 0.80, Math.max(rNeck * 1.5, 0.085), rNeck * 1.2];
+  const tz = [-0.034, -0.032, -0.014, 0.0, 0.0, 0.0, -0.002, -0.004, -0.006, -0.004];
+  const PW = pchip(ty, tw), PD = pchip(ty, td), PZ = pchip(ty, tz);
+  const yTb = ty[0], yTt = ty[ty.length - 1];
+
+  const torsoF = (x, y, z) => {
+    const W = PW(y), D = PD(y), zz = z - PZ(y), n = NT;
+    const ax = Math.abs(x) / W, az = Math.abs(zz) / D;
+    const s = Math.pow(ax, n) + Math.pow(az, n);
+    const e = Math.pow(s, 1 / n);
+    let dxz;
+    if (e < 1e-3) dxz = -Math.min(W, D);
+    else {
+      const sg = Math.pow(s, 1 / n - 1);
+      const gx = Math.pow(ax, n - 1) / W * sg, gz = Math.pow(az, n - 1) / D * sg;
+      dxz = (e - 1) / Math.sqrt(gx * gx + gz * gz + 1e-12);
+    }
+    return smax(dxz, Math.max(y - yTt, yTb - y), 0.06);
+  };
+  const prims = [];
+  prims.push({
+    f: torsoF, box: [-aChs - 0.04, yTb - 0.04, -0.3, aChs + 0.04, yTt + 0.04, 0.3],
+    k: 0, op: 'add', grp: 'torso', mirror: false
+  });
+
+  // ── articulaciones ──
+  const xs = Math.max(bideltoide / 2 - rArm * 1.12, aChs * 0.97);       // hombro
+  const S = [xs, Y(0.805), 0.0];
+  const dU = [Math.sin(23 * DEG), -Math.cos(23 * DEG), 0.05];
+  const nrm = v => { const l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l]; };
+  const du = nrm(dU), df = nrm([Math.sin(15 * DEG), -Math.cos(15 * DEG), 0.30]);
+  const Lu = 0.186 * H, Lf = 0.146 * H;
+  const E = [S[0] + du[0] * Lu, S[1] + du[1] * Lu, S[2] + du[2] * Lu];
+  const W = [E[0] + df[0] * Lf, E[1] + df[1] * Lf, E[2] + df[2] * Lf];
+  const xh = clamp(rTh * 0.90, 0.070, 0.095);
+  const Hj = [xh, Y(0.530), 0.012], K = [xh + 0.050, Y(0.285), 0.018], A = [xh + 0.058, Y(0.040), -0.006];
+
+  // ── cabeza y cuello ──
+  const yN0 = Y(0.832), yN1 = Y(0.886);
+  const neckR = lut01([0, 0.5, 1], [rNeck * 1.12, rNeck * 1.0, rNeck * 0.96], 8);
+  prims.push(pLimb([0, yN0, -0.012], [0, yN1, 0.006], neckR, rNeck * 1.2, { k: 0.03, grp: 'neck' }));
+  const yHc = Y(0.936);
+  const sh = hs * 1.06;
+  prims.push(pEllipsoid([0, yHc, -0.006 * sh], [0.077 * sh, 0.099 * sh, 0.099 * sh], { k: 0.035, grp: 'head' }));
+  prims.push(pEllipsoid([0, Y(0.894), 0.034 * sh], [0.052 * sh, 0.050 * sh, 0.056 * sh], { k: 0.035, grp: 'head' }));            // mandíbula
+  prims.push(pEllipsoid([0, Y(0.881), 0.072 * sh], [0.018 * sh, 0.014 * sh, 0.014 * sh], { k: 0.012, grp: 'head' }));            // mentón
+  prims.push(pEllipsoid([0, Y(0.921), 0.096 * sh], [0.011 * sh, 0.022 * sh, 0.018 * sh], { k: 0.012, grp: 'head' }));            // nariz
+  prims.push(pEllipsoid([0.077 * sh, Y(0.927), -0.004 * sh], [0.007 * sh, 0.022 * sh, 0.014 * sh], { k: 0.012, grp: 'head', mirror: true })); // orejas
+
+  // trapecio y clavículas
+  const trapR = lut01([0, 1], [0.034, 0.046], 4);
+  prims.push(pLimb([0.01, Y(0.846), -0.016], [S[0] * 0.92, S[1] + 0.012, -0.010], trapR, 0.05, { k: 0.032, mirror: true, grp: 'torso' }));
+  const clavR = lut01([0, 1], [0.011, 0.011], 4);
+  prims.push(pLimb([0.018, Y(0.832), 0.046], [S[0] * 0.80, Y(0.822), 0.040], clavR, 0.015, { k: 0.012 * kb, mirror: true, grp: 'torso' }));
+
+  // ── brazo ──
+  const upR = lut01([0, 0.3, 0.55, 0.8, 1], [1.05, 1.05, 1.0, 0.88, 0.80].map(v => v * rArm), 24);
+  prims.push(pLimb(S, E, upR, rArm * 1.15, { k: 0.018, mirror: true, grp: 'arm' }));
+  prims.push(pEllipsoid([S[0] + 0.004, S[1] - 0.004, S[2]], [rArm * 1.22, rArm * 1.28, rArm * 1.18], { k: 0.026, mirror: true, grp: 'arm' })); // deltoides
+  const mid1 = [lerp(S[0], E[0], 0.50), lerp(S[1], E[1], 0.50), lerp(S[2], E[2], 0.50)];
+  const sc = rArm / 0.0557;
+  prims.push(pEllipsoid([mid1[0], mid1[1] + 0.008, mid1[2] + 0.014 * sc], [0.036 * sc, 0.082 * sc, 0.034 * sc], { k: 0.022 * kb, mirror: true, grp: 'arm' })); // bíceps
+  prims.push(pEllipsoid([mid1[0] + 0.004, mid1[1] + 0.02, mid1[2] - 0.013 * sc], [0.034 * sc, 0.085 * sc, 0.032 * sc], { k: 0.022 * kb, mirror: true, grp: 'arm' })); // tríceps
+  const foR = lut01([0, 0.25, 0.6, 1], [0.80, 0.86, 0.66, 0.45].map(v => v * rArm), 24);
+  prims.push(pLimb(E, W, foR, rArm * 0.95, { k: 0.02, mirror: true, grp: 'arm' }));
+  const hc = [W[0] + df[0] * 0.062 * hs, W[1] + df[1] * 0.062 * hs, W[2] + df[2] * 0.062 * hs];
+  prims.push(pEllipsoid(hc, [0.031 * hs, 0.060 * hs, 0.039 * hs], { k: 0.02, mirror: true, grp: 'arm' }));                       // mano
+  prims.push(pEllipsoid([hc[0] - 0.026 * hs, hc[1] + 0.025 * hs, hc[2] + 0.030 * hs], [0.013 * hs, 0.034 * hs, 0.014 * hs], { k: 0.012, mirror: true, grp: 'arm' })); // pulgar
+
+  // ── pierna ──
+  const thR = lut01([0, 0.2, 0.5, 0.8, 1], [0.90, 1.04, 0.95, 0.78, 0.64].map(v => v * rTh), 24);
+  prims.push(pLimb(Hj, K, thR, rTh * 1.1, { k: 0.05, mirror: true, grp: 'leg' }));
+  const cvR = lut01([0, 0.15, 0.30, 0.60, 0.90, 1], [0.93, 0.98, 1.0, 0.78, 0.58, 0.52].map(v => v * rCalf), 28);
+  prims.push(pLimb(K, A, cvR, rCalf * 1.05, { k: 0.02, mirror: true, grp: 'leg' }));
+  const q = [lerp(Hj[0], K[0], 0.42), lerp(Hj[1], K[1], 0.42), lerp(Hj[2], K[2], 0.42)];
+  const st = rTh / 0.0923;
+  prims.push(pEllipsoid([q[0] + 0.012 * st, q[1], q[2] + 0.030 * st], [0.052 * st, 0.140 * st, 0.048 * st], { k: 0.03 * kb, mirror: true, grp: 'leg' }));   // cuádriceps
+  prims.push(pEllipsoid([q[0] + 0.002, q[1] + 0.01, q[2] - 0.030 * st], [0.050 * st, 0.130 * st, 0.044 * st], { k: 0.03 * kb, mirror: true, grp: 'leg' }));   // isquios
+  prims.push(pEllipsoid([K[0], K[1] + 0.005, K[2] + 0.050 * st], [0.026, 0.030, 0.014], { k: 0.03, mirror: true, grp: 'leg' }));                          // rótula
+  const cb = [lerp(K[0], A[0], 0.27), lerp(K[1], A[1], 0.27), lerp(K[2], A[2], 0.27)];
+  const sk = rCalf / 0.0605;
+  prims.push(pEllipsoid([cb[0] - 0.002, cb[1], cb[2] - 0.024 * sk], [0.046 * sk, 0.105 * sk, 0.044 * sk], { k: 0.025 * kb, mirror: true, grp: 'leg' }));      // gemelos
+  prims.push(pEllipsoid([A[0], A[1] + 0.004, A[2]], [0.034, 0.042, 0.034], { k: 0.02, mirror: true, grp: 'leg' }));                                        // tobillo
+  prims.push(pEllipsoid([A[0] + 0.004, 0.032, 0.050], [0.040, 0.032, 0.118], { k: 0.02, mirror: true, grp: 'leg' }));                                      // pie
+  prims.push(pEllipsoid([A[0] + 0.008, 0.021, 0.135], [0.042, 0.021, 0.050], { k: 0.015, mirror: true, grp: 'leg' }));                                     // antepié
+
+  // ── relieves del torso ──
+  const sx = clamp(aChs / 0.175, 0.8, 1.1);
+  const yP = Y(0.742), zFront = y => PD(y) + PZ(y);
+  prims.push(pEllipsoid([0.068 * sx, yP, zFront(yP) - 0.030], [0.076 * sx, 0.048, 0.019], { k: 0.055 * kb, mirror: true, grp: 'torso' }));        // pectorales
+  prims.push(pEllipsoid([0, yP - 0.004, zFront(yP) + 0.001], [0.003 + 0.002 * Mu, 0.060, 0.004 + 0.004 * Mu], { k: 0.008, op: 'sub', grp: 'torso' }));       // esternón
+  prims.push(pEllipsoid([aChs * 0.94, Y(0.738), -0.012], [0.036, 0.085, 0.06], { k: 0.035 * kb, mirror: true, grp: 'torso' }));                                 // dorsales
+  prims.push(pEllipsoid([0.070, Y(0.512), -bHip * 0.60], [0.078 * (aHip / 0.16), 0.072, 0.058], { k: 0.05 * kb, mirror: true, grp: 'torso' }));                // glúteos
+  // abdominales: ranuras talladas (linea alba + 3 cortes), visibles según % de grasa
+  const gd = 0.0035 + 0.0045 * Ab;
+  if (Ab > 0.30) {
+    const yA0 = Y(0.585), yA1 = Y(0.700);
+    prims.push(pEllipsoid([0, (yA0 + yA1) / 2, zFront((yA0 + yA1) / 2) + 0.001], [0.0028 + 0.002 * Ab, (yA1 - yA0) / 2, gd], { k: 0.004, op: 'sub', grp: 'torso' }));
+    [0.607, 0.637, 0.667].forEach(f => {
+      const yy = Y(f);
+      prims.push(pEllipsoid([0.029, yy, zFront(yy) + 0.001], [0.026, 0.0026 + 0.0014 * Ab, gd], { k: 0.004, op: 'sub', grp: 'torso', mirror: true }));
+    });
+    // borde lateral del recto abdominal
+    const yb = Y(0.64);
+    prims.push(pEllipsoid([0.056, yb, zFront(yb) + 0.001], [0.0028 + 0.0015 * Ab, 0.052, gd * 0.8], { k: 0.004, op: 'sub', grp: 'torso', mirror: true }));
+  }
+
+  // ranura mínima entre muslos (evita contacto tangente → ruido en la malla)
+  const yCut = Y(0.455);
+  prims.push({
+    f: (x, y, z) => smax(Math.abs(x) - 0.0075, y - yCut, 0.02),
+    box: [-0.0075, Y(0.25), -0.3, 0.0075, Y(0.47), 0.3], k: 0.004, op: 'sub', grp: 'leg', mirror: false
+  });
+
+  // radio de mezcla máximo para cajas
+  for (const p of prims) p.pad = (p.k || 0) * 2.5 + 0.035;
+
+  const joints = {
+    head: [0, Y(0.935), 0], neck: [0, Y(0.846), 0], clav: [0, Y(0.828), 0.01], chest: [0, Y(0.735), 0], spine: [0, Y(0.670), 0],
+    waist: [0, Y(0.615), 0], pelvis: [0, Y(0.560), 0], crotch: [0, Y(0.515), 0],
+    shoulder: S, elbow: E, wrist: W, hand: [hc[0] + df[0] * 0.05, hc[1] + df[1] * 0.05, hc[2] + df[2] * 0.05],
+    hip: Hj, knee: K, ankle: A, toe: [A[0] + 0.010, 0.02, 0.16], heel: [A[0] + 0.004, 0.025, -0.055]
+  };
+
+  return {
+    prims, H, joints, M: M0,
+    ringDefs: {
+      S, E, W, Hj, K, A, du, aChs, bChs, aWst, bWst, aHip, bHip, rNeck, yN0, yN1,
+      yShoulder: Y(0.812), yChest: Y(0.722), yWaist: Y(0.622), yHip: Y(0.520), yNeck: Y(0.857)
+    }
+  };
+}
+
+// ═══════════ EVALUACIÓN DEL CAMPO ═══════════
+function evalAt(prims, x, y, z, grpSet, oneSide) {
+  let acc = BIG;
+  for (let i = 0; i < prims.length; i++) {
+    const p = prims[i];
+    if (p.op === 'sub') continue;
+    if (grpSet && !grpSet.has(p.grp)) continue;
+    const ax = p.mirror ? ((x < 0 && !oneSide) ? -x : x) : x, b = p.box, pd = p.pad;
+    if (ax < b[0] - pd || ax > b[3] + pd || y < b[1] - pd || y > b[4] + pd || z < b[2] - pd || z > b[5] + pd) continue;
+    acc = smin(acc, p.f(ax, y, z), p.k);
+  }
+  for (let i = 0; i < prims.length; i++) {
+    const p = prims[i];
+    if (p.op !== 'sub') continue;
+    if (grpSet && !grpSet.has(p.grp)) continue;
+    const ax = p.mirror ? ((x < 0 && !oneSide) ? -x : x) : x, b = p.box, pd = p.pad;
+    if (ax < b[0] - pd || ax > b[3] + pd || y < b[1] - pd || y > b[4] + pd || z < b[2] - pd || z > b[5] + pd) continue;
+    acc = smax(acc, -p.f(ax, y, z), p.k);
+  }
+  return acc;
+}
+
+// ═══════════ MALLADO (surface nets) ═══════════
+function mallar(cuerpo, h) {
+  h = h || 0.009;
+  const prims = cuerpo.prims;
+  // límites
+  let x0 = 1e9, y0 = 1e9, z0 = 1e9, x1 = -1e9, y1 = -1e9, z1 = -1e9;
+  for (const p of prims) {
+    const b = p.box, pd = p.pad;
+    const xa = p.mirror ? -Math.max(Math.abs(b[0]), Math.abs(b[3])) : b[0];
+    const xb = p.mirror ? Math.max(Math.abs(b[0]), Math.abs(b[3])) : b[3];
+    x0 = Math.min(x0, xa - pd); x1 = Math.max(x1, xb + pd);
+    y0 = Math.min(y0, b[1] - pd); y1 = Math.max(y1, b[4] + pd);
+    z0 = Math.min(z0, b[2] - pd); z1 = Math.max(z1, b[5] + pd);
+  }
+  const nx = Math.ceil((x1 - x0) / h) + 2, ny = Math.ceil((y1 - y0) / h) + 2, nz = Math.ceil((z1 - z0) / h) + 2;
+  const vals = new Float32Array(nx * ny * nz).fill(BIG);
+  const idx = (i, j, k) => i + nx * (j + ny * k);
+
+  // aplicar primitivas en orden (aditivas, luego sustractivas)
+  for (let pass = 0; pass < 2; pass++) {
+    for (const p of prims) {
+      if ((p.op === 'sub') !== (pass === 1)) continue;
+      const sides = p.mirror ? [1, -1] : [1];
+      for (const sd of sides) {
+        const bx0 = sd > 0 ? p.box[0] : -p.box[3], bx1 = sd > 0 ? p.box[3] : -p.box[0];
+        const i0 = Math.max(0, Math.floor((bx0 - p.pad - x0) / h)), i1 = Math.min(nx - 1, Math.ceil((bx1 + p.pad - x0) / h));
+        const j0 = Math.max(0, Math.floor((p.box[1] - p.pad - y0) / h)), j1 = Math.min(ny - 1, Math.ceil((p.box[4] + p.pad - y0) / h));
+        const k0 = Math.max(0, Math.floor((p.box[2] - p.pad - z0) / h)), k1 = Math.min(nz - 1, Math.ceil((p.box[5] + p.pad - z0) / h));
+        const f = p.f, kk = p.k, sub = p.op === 'sub', mir = p.mirror;
+        for (let k = k0; k <= k1; k++) {
+          const z = z0 + k * h;
+          for (let j = j0; j <= j1; j++) {
+            const y = y0 + j * h;
+            let o = idx(i0, j, k);
+            for (let i = i0; i <= i1; i++, o++) {
+              const x = x0 + i * h;
+              const d = f(mir ? (x < 0 ? -x : x) : x, y, z);
+              vals[o] = sub ? smax(vals[o], -d, kk) : smin(vals[o], d, kk);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // ── surface nets ──
+  const cx = nx - 1, cy = ny - 1, cz = nz - 1;
+  const cell = new Int32Array(cx * cy * cz).fill(-1);
+  const P = [];
+  const cornerOff = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0], [0, 0, 1], [1, 0, 1], [0, 1, 1], [1, 1, 1]];
+  const edges = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
+  const cv = new Float32Array(8);
+  for (let k = 0; k < cz; k++) for (let j = 0; j < cy; j++) for (let i = 0; i < cx; i++) {
+    let mask = 0;
+    for (let c = 0; c < 8; c++) {
+      const o = cornerOff[c], v = vals[idx(i + o[0], j + o[1], k + o[2])];
+      cv[c] = v; if (v < 0) mask |= (1 << c);
+    }
+    if (mask === 0 || mask === 255) continue;
+    let sx = 0, sy = 0, sz = 0, n = 0;
+    for (let e = 0; e < 12; e++) {
+      const a = edges[e][0], b = edges[e][1];
+      if (((mask >> a) & 1) === ((mask >> b) & 1)) continue;
+      const t = cv[a] / (cv[a] - cv[b]);
+      sx += cornerOff[a][0] + t * (cornerOff[b][0] - cornerOff[a][0]);
+      sy += cornerOff[a][1] + t * (cornerOff[b][1] - cornerOff[a][1]);
+      sz += cornerOff[a][2] + t * (cornerOff[b][2] - cornerOff[a][2]);
+      n++;
+    }
+    cell[i + cx * (j + cy * k)] = P.length / 3;
+    P.push(x0 + (i + sx / n) * h, y0 + (j + sy / n) * h, z0 + (k + sz / n) * h);
+  }
+
+  const tris = [];
+  const cidx = (i, j, k) => cell[i + cx * (j + cy * k)];
+  function quad(a, b, c, d, flip) {
+    if (a < 0 || b < 0 || c < 0 || d < 0) return;
+    if (flip) tris.push(a, d, c, a, c, b); else tris.push(a, b, c, a, c, d);
+  }
+  for (let k = 1; k < cz; k++) for (let j = 1; j < cy; j++) for (let i = 1; i < cx; i++) {
+    const v0 = vals[idx(i, j, k)] < 0;
+    // eje x
+    if (i < cx && v0 !== (vals[idx(i + 1, j, k)] < 0))
+      quad(cidx(i, j - 1, k - 1), cidx(i, j, k - 1), cidx(i, j, k), cidx(i, j - 1, k), !v0);
+    // eje y
+    if (j < cy && v0 !== (vals[idx(i, j + 1, k)] < 0))
+      quad(cidx(i - 1, j, k - 1), cidx(i - 1, j, k), cidx(i, j, k), cidx(i, j, k - 1), !v0);
+    // eje z
+    if (k < cz && v0 !== (vals[idx(i, j, k + 1)] < 0))
+      quad(cidx(i - 1, j - 1, k), cidx(i, j - 1, k), cidx(i, j, k), cidx(i - 1, j, k), !v0);
+  }
+
+  // proyectar vértices sobre la superficie y calcular normales del campo
+  const nv = P.length / 3, pos = new Float32Array(P), nor = new Float32Array(nv * 3);
+  const e = h * 0.5;
+  for (let v = 0; v < nv; v++) {
+    let x = pos[v * 3], y = pos[v * 3 + 1], z = pos[v * 3 + 2];
+    for (let it = 0; it < 2; it++) {
+      const gx = evalAt(prims, x + e, y, z) - evalAt(prims, x - e, y, z);
+      const gy = evalAt(prims, x, y + e, z) - evalAt(prims, x, y - e, z);
+      const gz = evalAt(prims, x, y, z + e) - evalAt(prims, x, y, z - e);
+      const gl = Math.hypot(gx, gy, gz) || 1;
+      if (it === 0) {
+        const d = evalAt(prims, x, y, z);
+        const step = clamp(d, -h * 0.6, h * 0.6) * 0.8;
+        x -= gx / gl * step; y -= gy / gl * step; z -= gz / gl * step;
+      } else {
+        nor[v * 3] = gx / gl; nor[v * 3 + 1] = gy / gl; nor[v * 3 + 2] = gz / gl;
+      }
+    }
+    pos[v * 3] = x; pos[v * 3 + 1] = y; pos[v * 3 + 2] = z;
+  }
+  return { positions: pos, normals: nor, indices: new Uint32Array(tris) };
+}
+
+// ═══════════ ANILLOS DE MEDIDA (líneas rojas) ═══════════
+function anillo(prims, center, u, v, grp, off, oneSide) {
+  const pts = [], set = new Set(grp);
+  const N = 96;
+  for (let i = 0; i < N; i++) {
+    const th = i / N * Math.PI * 2, c = Math.cos(th), s = Math.sin(th);
+    const dx = u[0] * c + v[0] * s, dy = u[1] * c + v[1] * s, dz = u[2] * c + v[2] * s;
+    let lo = 0, hi = 0.5, r = 0.005;
+    while (r < 0.5 && evalAt(prims, center[0] + dx * r, center[1] + dy * r, center[2] + dz * r, set, oneSide) < 0) r += 0.006;
+    hi = r; lo = Math.max(0, r - 0.006);
+    for (let it = 0; it < 14; it++) {
+      const mid = (lo + hi) / 2;
+      if (evalAt(prims, center[0] + dx * mid, center[1] + dy * mid, center[2] + dz * mid, set, oneSide) < 0) lo = mid; else hi = mid;
+    }
+    const rr = (lo + hi) / 2 + off;
+    pts.push([center[0] + dx * rr, center[1] + dy * rr, center[2] + dz * rr]);
+  }
+  return pts;
+}
+function perp(d) {
+  const a = Math.abs(d[0]) < 0.9 ? [1, 0, 0] : [0, 0, 1];
+  let u = [d[1] * a[2] - d[2] * a[1], d[2] * a[0] - d[0] * a[2], d[0] * a[1] - d[1] * a[0]];
+  const l = Math.hypot(u[0], u[1], u[2]); u = u.map(t => t / l);
+  const v = [d[1] * u[2] - d[2] * u[1], d[2] * u[0] - d[0] * u[2], d[0] * u[1] - d[1] * u[0]];
+  return [u, v];
+}
+function calcularAnillos(cuerpo, off) {
+  off = off === undefined ? 0.006 : off;
+  const R = cuerpo.ringDefs, pr = cuerpo.prims, out = [];
+  const X = [1, 0, 0], Zv = [0, 0, 1];
+  const horiz = (name, key, y, grp) => out.push({ name, key, pts: anillo(pr, [0, y, 0], X, Zv, grp, off) });
+  horiz('Cuello', 'cuello', R.yNeck, ['neck']);
+  horiz('Hombros', 'hombros', R.yShoulder, ['torso', 'arm', 'neck']);
+  horiz('Pecho', 'pecho', R.yChest, ['torso']);
+  horiz('Cintura', 'cintura', R.yWaist, ['torso']);
+  horiz('Cadera', 'cadera', R.yHip, ['torso', 'leg']);
+  const limb = (name, key, a, b, t, grp) => {
+    const c = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+    let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]; const l = Math.hypot(...d); d = d.map(q => q / l);
+    const [u, v] = perp(d);
+    const p1 = anillo(pr, c, u, v, grp, off, true);
+    out.push({ name, key, pts: p1 });
+    out.push({ name, key, pts: p1.map(p => [-p[0], p[1], p[2]]), mirror: true });
+  };
+  limb('Brazo', 'brazo', R.S, R.E, 0.52, ['arm']);
+  limb('Muslo', 'muslo', R.Hj, R.K, 0.30, ['leg']);
+  limb('Pantorrilla', 'pantorrilla', R.K, R.A, 0.28, ['leg']);
+  return out;
+}
+
+// ═══════════ API ═══════════
+function perimetro(pts) {
+  let L = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length];
+    L += Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  }
+  return L;
+}
+const CLAVES = ['cuello', 'hombros', 'pecho', 'cintura', 'cadera', 'brazo', 'muslo', 'pantorrilla'];
+// calibración en bucle cerrado: mide los anillos del modelo y corrige
+// para que cada circunferencia coincida con la medida real del usuario
+function calibrar(med, altura) {
+  const M0 = normalizar(med, altura), corr = {};
+  CLAVES.forEach(k => corr[k] = 1);
+  for (let it = 0; it < 4; it++) {
+    const c = construirCuerpo(med, altura, corr);
+    const rs = calcularAnillos(c, 0);
+    let maxErr = 0;
+    CLAVES.forEach(k => {
+      const r = rs.find(a => a.key === k);
+      const per = perimetro(r.pts) * 100;
+      const ratio = M0[k] / per;
+      maxErr = Math.max(maxErr, Math.abs(1 - ratio));
+      corr[k] = clamp(corr[k] * Math.pow(ratio, 0.9), 0.7, 1.35);
+    });
+    if (maxErr < 0.006) break;
+  }
+  return corr;
+}
+function generar(med, altura, h) {
+  const corr = calibrar(med, altura);
+  const c = construirCuerpo(med, altura, corr);
+  const malla = mallar(c, h);
+  malla.anillos = calcularAnillos(c);
+  malla.perimetros = {};
+  const raw = calcularAnillos(c, 0);
+  raw.forEach(r => { if (!malla.perimetros[r.key]) malla.perimetros[r.key] = perimetro(r.pts) * 100; });
+  malla.joints = c.joints;
+  malla.H = c.H;
+  malla.medidas = c.M;
+  return malla;
+}
+
+// comparación: malla de B con la distancia firmada de cada vértice a la superficie de A
+// (<0: B tiene menos volumen que A en ese punto; >0: más volumen)
+function generarComparacion(medA, medB, altura, h) {
+  const B = generar(medB, altura, h);
+  const cA = construirCuerpo(medA, altura, calibrar(medA, altura));
+  const cB = construirCuerpo(medB, altura, calibrar(medB, altura));
+  const n = B.positions.length / 3, diff = new Float32Array(n), p = B.positions;
+  // Mismo campo en ambos: el sesgo constante de la malla se cancela
+  for (let i = 0; i < n; i++) {
+    const x = p[i * 3], y = p[i * 3 + 1], z = p[i * 3 + 2];
+    diff[i] = evalAt(cA.prims, x, y, z) - evalAt(cB.prims, x, y, z);
+  }
+  B.diff = diff;
+  return B;
+}
+
+return { generar, generarComparacion, construirCuerpo, mallar, normalizar, DEF, evalAt, calibrar, calcularAnillos };
+})();
+
+if (typeof module !== 'undefined') module.exports = Gemelo3DCore;
+
+</script>
+<script id="gemelo3d-view">
+/* ═══════════════════════════════════════════════════════════
+   GEMELO 3D — capa visual (Three.js)
+   ═══════════════════════════════════════════════════════════ */
+const Gemelo3DView = (function () {
+'use strict';
+const THREE_URL = 'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js';
+const ALTURA_CM = 174;
+const RES = 0.009;
+
+let renderer = null, scene = null, camera = null, stage = null, canvas = null, ro = null;
+let bodies = [];            // {group, solid, rings, skel, mat, key}
+let modo = 'cuerpo', overlay = false;
+let rotY = 0.45, auto = false, raf = 0, dragging = false, lastX = 0;
+let worker = null, jobId = 0; const jobs = {};
+const cache = new Map();
+let listo = false, fallo = false, cargando = null;
+
+// ── carga de Three.js ──
+function cargarThree() {
+  if (window.THREE) return Promise.resolve(true);
+  if (cargando) return cargando;
+  cargando = new Promise(res => {
+    const s = document.createElement('script');
+    s.src = THREE_URL; s.crossOrigin = 'anonymous';
+    s.onload = () => res(!!window.THREE);
+    s.onerror = () => res(false);
+    document.head.appendChild(s);
+    setTimeout(() => res(!!window.THREE), 15000);
+  });
+  return cargando;
+}
+
+// ── generación de malla (worker si es posible) ──
+function crearWorker() {
+  if (worker !== null) return worker;
+  try {
+    const src = document.getElementById('gemelo3d-core').textContent;
+    const code = src + '\nself.onmessage=function(e){try{var d=e.data;var r=d.medA?Gemelo3DCore.generarComparacion(d.medA,d.med,d.altura,d.h):Gemelo3DCore.generar(d.med,d.altura,d.h);' +
+      'var t=[r.positions.buffer,r.normals.buffer,r.indices.buffer];if(r.diff)t.push(r.diff.buffer);self.postMessage({id:d.id,r:r},t);}' +
+      'catch(err){self.postMessage({id:e.data.id,error:String(err)});}};';
+    const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+    worker = new Worker(url);
+    worker.onmessage = e => {
+      const j = jobs[e.data.id]; if (!j) return; delete jobs[e.data.id];
+      e.data.error ? j.rej(new Error(e.data.error)) : j.res(e.data.r);
+    };
+    worker.onerror = () => { worker = false; };
+  } catch (err) { worker = false; }
+  return worker;
+}
+function claveMed(med) {
+  const n = Gemelo3DCore.normalizar(med, ALTURA_CM);
+  return JSON.stringify(['cuello', 'hombros', 'pecho', 'cintura', 'cadera', 'brazo', 'muslo', 'pantorrilla', 'grasa'].map(k => n[k]));
+}
+function generar(med, medA) {
+  const key = claveMed(med) + (medA ? '|' + claveMed(medA) : '');
+  if (cache.has(key)) return Promise.resolve({ key, malla: cache.get(key) });
+  const calc = () => medA ? Gemelo3DCore.generarComparacion(medA, med, ALTURA_CM, RES) : Gemelo3DCore.generar(med, ALTURA_CM, RES);
+  return new Promise((res, rej) => {
+    const fin = malla => { cache.set(key, malla); if (cache.size > 8) cache.delete(cache.keys().next().value); res({ key, malla }); };
+    const sync = () => setTimeout(() => { try { fin(calc()); } catch (e) { rej(e); } }, 30);
+    const w = crearWorker();
+    if (w) {
+      const id = ++jobId;
+      jobs[id] = { res: fin, rej: () => { worker = false; sync(); } };
+      w.postMessage({ id, med, medA, altura: ALTURA_CM, h: RES });
+    } else sync();
+  });
+}
+
+// ── escena ──
+function iniciar(stageEl, canvasEl) {
+  if (listo) return true;
+  if (!window.THREE) return false;
+  try {
+    stage = stageEl; canvas = canvasEl;
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.outputEncoding = THREE.sRGBEncoding;
+    renderer.setClearColor(0x000000, 0);
+    scene = new THREE.Scene();
+    camera = new THREE.PerspectiveCamera(24, 1, 0.1, 40);
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x14161c, 0.38));
+    const key = new THREE.DirectionalLight(0xffffff, 0.8); key.position.set(-1.5, 2.5, 2.5); scene.add(key);
+    const rim = new THREE.DirectionalLight(0xffffff, 0.42); rim.position.set(2, 1.5, -2); scene.add(rim);
+    const fill = new THREE.DirectionalLight(0xffffff, 0.15); fill.position.set(1.5, 0.5, 2); scene.add(fill);
+    // interacción
+    canvas.addEventListener('pointerdown', e => { dragging = true; lastX = e.clientX; auto = false; actualizarBtnAuto(); try { canvas.setPointerCapture(e.pointerId); } catch (_) {} canvas.style.cursor = 'grabbing'; });
+    canvas.addEventListener('pointermove', e => { if (!dragging) return; rotY += (e.clientX - lastX) * 0.012; lastX = e.clientX; aplicarRot(); pedirFrame(); });
+    const fin = () => { dragging = false; canvas.style.cursor = 'grab'; };
+    canvas.addEventListener('pointerup', fin); canvas.addEventListener('pointercancel', fin); canvas.addEventListener('pointerleave', fin);
+    ro = new ResizeObserver(() => { ajustarTam(); pedirFrame(); });
+    ro.observe(stage);
+    listo = true;
+    return true;
+  } catch (err) { console.warn('WebGL no disponible', err); fallo = true; return false; }
+}
+
+function ajustarTam() {
+  if (!renderer || !stage) return;
+  const w = stage.clientWidth, h = stage.clientHeight;
+  if (!w || !h) return;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  const n = bodies.length, ancho = overlay || n <= 1 ? 1.15 : n * 0.98 + 0.12;
+  const t = Math.tan(camera.fov * Math.PI / 360);
+  const dV = (1.98 / 2) / t, dH = (ancho / 2) / (t * camera.aspect);
+  const d = Math.max(dV, dH);
+  camera.position.set(0, 0.98, d);
+  camera.lookAt(0, 0.9, 0);
+  camera.updateProjectionMatrix();
+}
+function aplicarRot() { bodies.forEach(b => b.group.rotation.y = rotY); }
+
+function pedirFrame() {
+  if (!raf) raf = requestAnimationFrame(frame);
+}
+function frame() {
+  raf = 0;
+  if (!renderer || !stage || !stage.offsetParent) return;      // pestaña oculta
+  if (auto && !dragging) { rotY += 0.008; aplicarRot(); }
+  renderer.render(scene, camera);
+  if (auto) pedirFrame();
+}
+
+// ── construcción de cuerpos ──
+function sombraTex() {
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d'), gr = g.createRadialGradient(64, 64, 4, 64, 64, 62);
+  gr.addColorStop(0, 'rgba(0,0,0,0.55)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+  return new THREE.CanvasTexture(c);
+}
+let _sombra = null;
+
+const MAT_ROJO = () => new THREE.MeshBasicMaterial({ color: 0xe11d48 });
+function crearAnillos(malla) {
+  const g = new THREE.Group(), mat = MAT_ROJO();
+  malla.anillos.forEach(r => {
+    const pts = r.pts.map(p => new THREE.Vector3(p[0], p[1], p[2]));
+    const curve = new THREE.CatmullRomCurve3(pts, true);
+    const geo = new THREE.TubeGeometry(curve, 96, 0.0032, 5, true);
+    g.add(new THREE.Mesh(geo, mat));
+  });
+  return g;
+}
+function hueso(a, b, mat) {
+  const A = new THREE.Vector3(a[0], a[1], a[2]), B = new THREE.Vector3(b[0], b[1], b[2]);
+  const d = B.clone().sub(A), L = d.length();
+  const geo = new THREE.CylinderGeometry(0.0035, 0.0035, L, 5);
+  const m = new THREE.Mesh(geo, mat);
+  m.position.copy(A.clone().add(B).multiplyScalar(0.5));
+  m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
+  return m;
+}
+function crearEsqueleto(malla) {
+  const g = new THREE.Group(), mat = new THREE.MeshBasicMaterial({ color: 0xe11d48, depthTest: false });
+  const j = malla.joints, mir = p => [-p[0], p[1], p[2]];
+  const pares = [['head', 'neck'], ['neck', 'chest'], ['chest', 'spine'], ['spine', 'waist'], ['waist', 'pelvis'], ['pelvis', 'crotch']];
+  const lados = [['neck', 'shoulder'], ['shoulder', 'elbow'], ['elbow', 'wrist'], ['wrist', 'hand'], ['crotch', 'hip'], ['hip', 'knee'], ['knee', 'ankle'], ['ankle', 'toe'], ['ankle', 'heel']];
+  const pts = new Set();
+  pares.forEach(([a, b]) => { g.add(hueso(j[a], j[b], mat)); pts.add(a); pts.add(b); });
+  lados.forEach(([a, b]) => { g.add(hueso(j[a], j[b], mat)); g.add(hueso(mir(j[a]), mir(j[b]), mat)); pts.add(a); pts.add(b); });
+  const sg = new THREE.SphereGeometry(0.0125, 10, 8);
+  const nodo = p => { const m = new THREE.Mesh(sg, mat); m.position.set(p[0], p[1], p[2]); g.add(m); };
+  pts.forEach(k => { nodo(j[k]); if (Math.abs(j[k][0]) > 0.001) nodo(mir(j[k])); });
+  g.children.forEach(c => c.renderOrder = 10);
+  return g;
+}
+function crearBody(malla, tipo) {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(malla.positions, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(malla.normals, 3));
+  geo.setIndex(new THREE.BufferAttribute(malla.indices, 1));
+  geo.computeBoundingSphere();
+  let mat;
+  if (malla.diff) {
+    const n = malla.diff.length, col = new Float32Array(n * 3);
+    const G = [0.56, 0.57, 0.60], Bl = [0.20, 0.50, 1.0], Or = [1.0, 0.48, 0.16];
+    for (let i = 0; i < n; i++) {
+      const d = malla.diff[i], a = Math.abs(d) < 0.0025 ? 0 : Math.min(1, Math.pow(Math.min(Math.abs(d) / 0.025, 1), 0.7) * 1.15);
+      const T = d < 0 ? Bl : Or;
+      col[i * 3] = G[0] + (T[0] - G[0]) * a; col[i * 3 + 1] = G[1] + (T[1] - G[1]) * a; col[i * 3 + 2] = G[2] + (T[2] - G[2]) * a;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    mat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.62, metalness: 0, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 });
+  } else mat = tipo === 'fantasma'
+    ? new THREE.MeshStandardMaterial({ color: 0x4f8cff, roughness: 0.6, transparent: true, opacity: 0.55, depthWrite: false })
+    : new THREE.MeshStandardMaterial({ color: 0x8f9298, roughness: 0.62, metalness: 0, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 });
+  const solid = new THREE.Mesh(geo, mat);
+  const group = new THREE.Group();
+  group.add(solid);
+  const rings = crearAnillos(malla), skel = crearEsqueleto(malla);
+  group.add(rings); group.add(skel);
+  if (!_sombra) _sombra = sombraTex();
+  const sh = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.9), new THREE.MeshBasicMaterial({ map: _sombra, transparent: true, depthWrite: false }));
+  sh.rotation.x = -Math.PI / 2; sh.position.y = 0.002;
+  const wrap = new THREE.Group(); wrap.add(sh); wrap.add(group);
+  // la sombra no rota: se agrega al wrap, el cuerpo rota en `group`
+  return { wrap, group, solid, rings, skel, geo, mat, sh, tipo };
+}
+function limpiar() {
+  bodies.forEach(b => {
+    scene.remove(b.wrap);
+    b.geo.dispose(); b.mat.dispose();
+    [b.rings, b.skel].forEach(g => g.traverse(o => { if (o.geometry) o.geometry.dispose(); }));
+  });
+  bodies = [];
+}
+
+/* items: [{med}] (1 o 2). ov: superponer */
+async function mostrar(items, ov) {
+  const ovl = !!ov && items.length === 2;
+  const res = ovl ? [await generar(items[1].med, items[0].med)] : await Promise.all(items.map(it => generar(it.med)));
+  limpiar();
+  overlay = ovl;
+  res.forEach((r, i) => {
+    const b = crearBody(r.malla, 'normal');
+    const n = res.length;
+    b.wrap.position.x = n === 1 ? 0 : (i === 0 ? -0.49 : 0.49);
+    scene.add(b.wrap); bodies.push(b);
+  });
+  aplicarModo(); aplicarRot(); ajustarTam(); pedirFrame();
+}
+function aplicarModo() {
+  bodies.forEach(b => {
+    b.rings.visible = modo === 'medidas';
+    b.skel.visible = modo === 'esqueleto';
+  });
+}
+function setModo(m) { modo = m; if (bodies.length) { aplicarModo(); pedirFrame(); } }
+function setRot(r) { rotY = r; auto = false; actualizarBtnAuto(); aplicarRot(); pedirFrame(); }
+function toggleAuto() { auto = !auto; actualizarBtnAuto(); pedirFrame(); return auto; }
+function actualizarBtnAuto() { const b = document.getElementById('gem-btn-auto'); if (b) b.className = 'btn btn-sm ' + (auto ? 'btn-primary' : 'btn-ghost'); }
+function hayWebGL() { return listo && !fallo; }
+
+return { cargarThree, iniciar, mostrar, setModo, setRot, toggleAuto, hayWebGL, ajustarTam, pedirFrame,
+  get fallo() { return fallo; } };
+})();
+
+</script>
 <script>
 // ═══════════════════════════════════════════
 //  BASE DE DATOS DE ALIMENTOS (por 100g)
@@ -2702,31 +3498,49 @@ function renderMedidasHistorial() {
 // ═══════════════════════════════════════════
 //  GEMELO DIGITAL SVG
 // ═══════════════════════════════════════════
-function renderGemelo() {
+let gemOverlay = false, gemToken = 0;
+const GEM_KEYS = ['peso','grasa','cuello','hombros','pecho','brazo','cintura','cadera','muslo','pantorrilla'];
+function gemLabel(m) { return `${(m.mes||'').slice(0,3)} ${m.anio||''}`.trim(); }
+// completa medidas faltantes con las del mes más cercano (evita cambios falsos)
+function gemCompletar(medidas) {
+  return medidas.map((m,i) => {
+    const o = {...m};
+    GEM_KEYS.forEach(k => {
+      if (+m[k] > 0) return;
+      let best = null, bd = 1e9;
+      medidas.forEach((q,j) => { if (+q[k] > 0 && Math.abs(i-j) < bd) { bd = Math.abs(i-j); best = +q[k]; } });
+      if (best) o[k] = best;
+    });
+    return o;
+  });
+}
+function gemModoActual() {
+  const c = document.querySelector('#gem-modos .chip.active');
+  return c ? c.dataset.val : 'cuerpo';
+}
+function gemModo(m) {
+  document.querySelectorAll('#gem-modos .chip').forEach(c => c.classList.toggle('active', c.dataset.val === m));
+  const sup = m === 'superponer';
+  if (sup !== gemOverlay) { renderGemelo(); return; }
+  Gemelo3DView.setModo(m);
+  gemLeyenda();
+}
+function gemLeyenda() {
+  const el = document.getElementById('gem-leyenda'); if (!el) return;
+  const m = gemModoActual();
+  const sa = document.getElementById('gem-sel-a'), txt = sa && sa.selectedOptions[0] ? sa.selectedOptions[0].textContent : 'antes';
+  el.textContent = {
+    cuerpo: 'Arrastra para girar · el cuerpo se genera con tus medidas reales',
+    esqueleto: 'Puntos y líneas rojas = articulaciones y estructura ósea',
+    medidas: 'Líneas rojas = donde se mide cada circunferencia (cuello, hombros, pecho, cintura, cadera, brazo, muslo, pantorrilla)',
+    superponer: `Mapa de cambio vs ${txt}: azul = tienes menos volumen · naranja = más volumen · gris = igual`
+  }[m] || '';
+}
+
+async function renderGemelo() {
   const medidas = loadStorage('fl_medidas', []);
-  const selWrap = document.getElementById('gemelo-mes-selector');
-  if (!selWrap) return;
-
-  if (medidas.length===0) {
-    document.getElementById('gemelo-comparacion').innerHTML =
-      '<div style="color:var(--muted);font-size:0.85rem;text-align:center;padding:20px;width:100%">Registra al menos un mes de medidas para ver tu gemelo digital</div>';
-    selWrap.innerHTML=''; return;
-  }
-
-  dibujarSilueta('gemelo-svg-inicio', medidas[0]);
-  dibujarSilueta('gemelo-svg-actual', medidas[medidas.length-1]);
-
-  // Stats comparación
-  const ini = medidas[0], act = medidas[medidas.length-1];
-  const statsEl = document.getElementById('gemelo-stats');
-  if (statsEl) {
-    statsEl.innerHTML = `
-      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;text-align:center">
-        ${ini.peso&&act.peso?`<div class="stat-box"><div class="stat-val" style="color:var(--acc);font-size:1.1rem">${(act.peso-ini.peso).toFixed(1)}kg</div><div class="stat-lbl">Cambio peso</div></div>`:''}
-        ${ini.cintura&&act.cintura?`<div class="stat-box"><div class="stat-val" style="color:${act.cintura<ini.cintura?'var(--acc)':'var(--acc3)'};font-size:1.1rem">${(act.cintura-ini.cintura).toFixed(1)}cm</div><div class="stat-lbl">Cambio cintura</div></div>`:''}
-        ${ini.grasa&&act.grasa?`<div class="stat-box"><div class="stat-val" style="color:${act.grasa<ini.grasa?'var(--acc)':'var(--acc3)'};font-size:1.1rem">${(act.grasa-ini.grasa).toFixed(1)}%</div><div class="stat-lbl">Cambio grasa</div></div>`:''}
-      </div>`;
-  }
+  const main = document.getElementById('gem-main'), vacio = document.getElementById('gem-vacio');
+  if (!main) return;
 
   // Galería fotos
   const galeria = document.getElementById('galeria-fotos');
@@ -2736,6 +3550,77 @@ function renderGemelo() {
         <img src="${m.foto}" style="width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:8px;border:1px solid var(--border)">
         <div style="font-size:0.68rem;color:var(--muted);margin-top:4px">${m.mes.slice(0,3)} ${m.anio}</div>
       </div>`).join('') || '<div style="color:var(--muted);font-size:0.82rem;grid-column:span 3;text-align:center;padding:12px">Sin fotos aún</div>';
+  }
+
+  if (medidas.length === 0) { vacio.style.display = 'block'; main.style.display = 'none'; return; }
+  vacio.style.display = 'none'; main.style.display = 'block';
+
+  const comp = gemCompletar(medidas);
+  const selA = document.getElementById('gem-sel-a'), selB = document.getElementById('gem-sel-b');
+  const firma = medidas.map(gemLabel).join('|');
+  if (selA.dataset.firma !== firma) {
+    const opts = medidas.map((m,i) => `<option value="${i}">${gemLabel(m)}</option>`).join('');
+    selA.innerHTML = opts; selB.innerHTML = opts;
+    selA.value = 0; selB.value = medidas.length - 1;
+    selA.dataset.firma = firma;
+  }
+  document.getElementById('gem-selectores').style.display = medidas.length > 1 ? 'grid' : 'none';
+  const ia = +selA.value, ib = +selB.value;
+  const dos = medidas.length > 1 && ia !== ib;
+  document.getElementById('gem-chip-sup').style.display = dos ? '' : 'none';
+  if (!dos && gemModoActual() === 'superponer') gemModo('cuerpo');
+  const modo = gemModoActual();
+  gemOverlay = dos && modo === 'superponer';
+
+  // etiquetas
+  const la = document.getElementById('gem-lbl-a'), lb = document.getElementById('gem-lbl-b');
+  if (dos && !gemOverlay) { la.textContent = 'Antes · ' + gemLabel(medidas[ia]); lb.textContent = 'Ahora · ' + gemLabel(medidas[ib]); la.style.display = lb.style.display = ''; }
+  else if (gemOverlay) { la.textContent = ''; lb.textContent = gemLabel(medidas[ia]) + ' → ' + gemLabel(medidas[ib]); la.style.display = 'none'; lb.style.display = ''; }
+  else { la.style.display = 'none'; lb.textContent = gemLabel(medidas[ib]); lb.style.display = ''; }
+  gemLeyenda();
+
+  // tabla de cambios
+  const filas = [['peso','Peso','kg',0],['grasa','Grasa','%',-1],['cuello','Cuello','cm',0],['hombros','Hombros','cm',1],['pecho','Pecho','cm',1],
+    ['brazo','Brazo','cm',1],['cintura','Cintura','cm',-1],['cadera','Cadera','cm',-1],['muslo','Muslo','cm',1],['pantorrilla','Pantorrilla','cm',1]];
+  const r1 = v => parseFloat((+v).toFixed(1));
+  const A = comp[ia], B = comp[ib];
+  const statsEl = document.getElementById('gemelo-stats');
+  if (statsEl) {
+    const rows = filas.filter(f => +B[f[0]] > 0).map(([k,lbl,u,dir]) => {
+      const vb = r1(B[k]);
+      if (!dos || !(+A[k] > 0)) return `<div style="display:grid;grid-template-columns:1.2fr 1fr;padding:7px 0;border-bottom:1px solid var(--border);font-size:0.84rem"><span style="color:var(--muted2)">${lbl}</span><span style="text-align:right">${vb} ${u}</span></div>`;
+      const va = r1(A[k]), d = r1(vb - va);
+      const col = d === 0 || dir === 0 ? 'var(--muted2)' : ((d > 0) === (dir > 0) ? 'var(--acc)' : 'var(--acc3)');
+      const sg = d > 0 ? '+' : '';
+      return `<div style="display:grid;grid-template-columns:1.2fr 1fr 1fr 1fr;padding:7px 0;border-bottom:1px solid var(--border);font-size:0.84rem;align-items:center">
+        <span style="color:var(--muted2)">${lbl}</span><span style="text-align:right;color:var(--muted)">${va}</span><span style="text-align:right">${vb} ${u}</span>
+        <span style="text-align:right;font-weight:600;color:${col}">${sg}${d}</span></div>`;
+    }).join('');
+    const cab = dos ? `<div style="display:grid;grid-template-columns:1.2fr 1fr 1fr 1fr;font-size:0.68rem;color:var(--muted);text-transform:uppercase;letter-spacing:0.06em;padding-bottom:4px"><span></span><span style="text-align:right">Antes</span><span style="text-align:right">Ahora</span><span style="text-align:right">Cambio</span></div>` : '';
+    statsEl.innerHTML = cab + rows;
+  }
+
+  // ── modelo 3D ──
+  const token = ++gemToken;
+  const stage = document.getElementById('gem-stage'), load = document.getElementById('gem-load'), fb = document.getElementById('gemelo-fallback');
+  load.style.display = 'flex'; load.textContent = 'Generando tu gemelo…';
+  const usarFallback = () => {
+    stage.style.display = 'none'; document.getElementById('gem-modos').style.display = 'none';
+    fb.style.display = 'block';
+    dibujarSilueta('gemelo-svg-inicio', medidas[dos ? ia : 0]);
+    dibujarSilueta('gemelo-svg-actual', medidas[ib]);
+  };
+  const ok = await Gemelo3DView.cargarThree();
+  if (token !== gemToken) return;
+  if (!ok || !Gemelo3DView.iniciar(stage, document.getElementById('gem-canvas'))) { usarFallback(); return; }
+  try {
+    await Gemelo3DView.mostrar(dos ? [{med: A}, {med: B}] : [{med: B}], gemOverlay);
+    if (token !== gemToken) return;
+    Gemelo3DView.setModo(gemOverlay ? 'cuerpo' : modo);
+    load.style.display = 'none';
+  } catch (err) {
+    console.error('Gemelo 3D:', err);
+    if (token === gemToken) usarFallback();
   }
 }
 
